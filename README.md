@@ -1,116 +1,73 @@
+@'
 # End-to-End Data Platform for NYC Taxi Analytics
 
 ![Tech Stack](https://img.shields.io/badge/Databricks-Spark%20%7C%20Delta%20Lake-FF3621)
-![Tech Stack](https://img.shields.io/badge/dbt%20Cloud-Analytics%20Engineering-2272FF)
-![Tech Stack](https://img.shields.io/badge/GCP-Cloud%20Storage-4285F4)
+![Tech Stack](https://img.shields.io/badge/dbt-Databricks%20SQL-FF694B)
+![Tech Stack](https://img.shields.io/badge/Medallion-Bronze%20%7C%20Silver%20%7C%20Gold-008080)
 ![Tech Stack](https://img.shields.io/badge/BI-Power%20BI-F2C811)
-![CI/CD](https://img.shields.io/badge/CI/CD-dbt%20Cloud-2272FF)
 
-This project demonstrates the design and implementation of a modern, end-to-end data platform on the cloud. It ingests raw NYC Taxi trip data, transforms it using a robust analytics engineering workflow, models it according to the Medallion Architecture, and orchestrates the entire pipeline for production, making it ready for business intelligence and analysis.
+This project implements an end-to-end medallion data platform for New York City Taxi & Limousine Commission (TLC) trip records using **Databricks Unity Catalog** (`workspace`) and **dbt** (supporting both **local dbt via Rosetta dbt Studio / PowerShell** and **dbt Cloud** against Databricks SQL). Raw trip data is ingested into `workspace.bronze`, deduplicated and conformed into `workspace.silver`, and aggregated into monthly zone revenue marts in `workspace.gold`.
 
 ## Project Architecture
 
-The platform follows a modern ELT (Extract, Load, Transform) paradigm, leveraging the strengths of cloud-native services for scalability and performance.
+The platform follows an ELT (Extract, Load, Transform) workflow across Unity Catalog schemas in `workspace`:
 
 **Data Flow:**
-`Raw Data (Parquet) -> GCS (Data Lake) -> Databricks (Compute & Lakehouse) -> dbt Cloud (Transformation & Orchestration) -> Gold Layer (BI-Ready Tables)`
+`Raw Parquet / CSV -> Databricks Volume & COPY INTO (workspace.bronze) -> dbt Silver Models (workspace.silver) -> dbt Gold Mart (workspace.gold) -> BI & Genie Reporting`
 
-> **Architecure Diagram**
->![Architecure Diagram](/assets/images/architecture-full-dark.png)
+> **Architecture Diagram**
+> ![Architecture Diagram](/assets/images/architecture-full-dark.png)
 
 ---
 
 ## Key Features & Highlights
 
-This project goes beyond a standard tutorial by incorporating real-world challenges and modern data engineering best practices.
-
-*   **Handling Evolving Data Schemas:** The project uses the latest NYC Taxi dataset (2025 data), which includes new columns like `cbd_congestion_fee` and `airport_fee`. The pipeline is designed to be resilient to these changes using schema evolution techniques.
-
-*   **Adapting to New Business Rules:** The source data introduced a new `payment_type` code (`0` for "Flex Fare trip"). The dbt models and macros were updated to correctly interpret and document this new business logic, demonstrating adaptability.
-
-*   **Professional Project Structure (Medallion Architecture):** The Databricks environment is organized using separate `prod` and `dev` catalogs. The production data flows through a structured Medallion Architecture:
-    *   **Bronze (`prod.bronze`):** Raw, untouched data loaded from the data lake.
-    *   **Silver (`prod.silver`):** Cleaned, conformed, and integrated data (dimensions and facts).
-    *   **Gold (`prod.gold`):** Business-ready, aggregated data marts for analytics.
-
-*   **CI/CD Automation:** The project is configured for production using dbt Cloud. A production job runs on a schedule to refresh the data, and a Continuous Integration (CI) job automatically tests any new code changes in a pull request before they are merged.
-
-*   **Advanced dbt Customization:** The project utilizes custom macros to manage environment-aware schema generation, ensuring a clean and isolated development workflow while maintaining a structured production environment.
+* **Handling Evolving Data Schemas:** Incorporates 2025 NYC TLC trip fields including `cbd_congestion_fee` and `airport_fee` alongside standard fare, distance, timestamp, and location columns.
+* **Adapting to New Business Rules:** Supports payment type mapping (including code `0` for Flex Fare trips) via custom dbt macros and seed/dimension mappings.
+* **Medallion Architecture in Unity Catalog (`workspace`):**
+  * **Bronze (`workspace.bronze`):** Raw ingested records (`yellow_tripdata_raw`, `green_tripdata_raw` — **11.34M** total rows: `11,198,026` yellow and `146,486` green) loaded via `COPY INTO`.
+  * **Silver (`workspace.silver`):** Staging views (`stg_yellow_tripdata`, `stg_green_tripdata`), dimension/seed tables (`dim_zones`, `taxi_zone_lookup` — `265` zones), and deduplicated fact table (`fact_trips` — **6,677,466** rows on full run).
+  * **Gold (`workspace.gold`):** Business-ready monthly zone revenue mart (`dm_monthly_zone_revenue` — **1,462** rows).
+* **Incremental Fact Model (`fact_trips`):** Configured with `materialized="incremental"`, `incremental_strategy="merge"`, and `unique_key=["tripid"]`, gated by `is_incremental()` and controlled during development by `var("is_test_run", default=true)` (which caps rows at `100` unless `--vars '{"is_test_run": false}'` is passed).
+* **Custom Schema Routing:** Uses `macros/generate_schema_name.sql` so models without a custom schema route to the default target schema (`silver`) while models specifying `schema='gold'` materialize in `workspace.gold`.
 
 ---
 
-## Data Source
+## Data Source & Q1 2025 Snapshot
 
-This project utilizes the publicly available **NYC Taxi and Limousine Commission (TLC) Trip Record Data**.
+This project uses publicly available **NYC Taxi and Limousine Commission (TLC) Trip Record Data** and the **Taxi Zone Lookup Table**:
 
-*   **Dataset:** [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
-*   **Data Used:**
-    *   **Green Taxi Trip Records:** Parquet files for Jan-Mar 2025.
-    *   **Yellow Taxi Trip Records:** Parquet files for Jan-Mar 2025.
-    *   **Taxi Zone Lookup Table:** A CSV file mapping `LocationID` to boroughs and zone names.
-
-The dataset is rich, containing millions of records with details on trip durations, distances, fares, locations, and payment types. For this project, the raw Parquet and CSV files were initially staged in a Google Cloud Storage (GCS) bucket, which served as the data lake.
+* **Source:** [NYC TLC Trip Record Data](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)
+* **Coverage:** Primarily **January–March 2025** Yellow and Green taxi trip records plus `taxi_zone_lookup.csv` (`265` zones).
+* **Q1 2025 Highlights (from the Pipeline Report):**
+  * Captured **$173.0M** in revenue across **6.68M** trips in Jan–Mar 2025, peaking in March at **$63.7M** (+19.4% MoM).
+  * Manhattan accounted for **76%** of revenue (**$131.2M**) and **88%** of trips (**5.88M**); Yellow cabs generated **98%** of revenue (**$169.6M** across `6.53M` trips).
+  * Flagged data-quality observations for follow-up: **36 stray records** outside Jan–Mar 2025 (29 dated 2007–2024 and 7 in April 2025), unmapped pickup zones (`Unknown` / `N/A`, ~$0.72M), and Green taxi distance outliers (`17.22` mi mean vs. `2.0` mi median).
 
 ---
 
 ## Core Concepts & Problem Solving
 
-During development, several real-world challenges were encountered and solved, showcasing key data engineering skills.
-
 #### Challenge 1: Case-Sensitivity and Schema Drift
-*   **Problem:** Initial queries failed because of case-sensitivity issues (`"VendorID"` vs. `vendorid`) and headers being read as data.
-*   **Solution:** The problem was fixed at the root by standardizing all column names to `snake_case` in the `CREATE TABLE` DDL. The `COPY INTO` command was updated with the `'header' = 'true'` option to explicitly ignore header rows, ensuring a clean and predictable schema for the Bronze layer.
+* **Problem:** Raw column casing (`VendorID` vs. `vendorid`) and header/schema differences across files caused ingestion and query friction.
+* **Solution:** Standardized column names and types during ingestion and staging so downstream silver and gold models operate on consistent `snake_case` columns.
 
-#### Challenge 2: Ensuring Global Uniqueness in a Fact Table
-*   **Problem:** The `unique` test on the `fact_trips` primary key (`tripid`) was failing. The surrogate key `(vendorid, pickup_datetime)` was not unique when combining Green and Yellow taxi data.
-*   **Solution:** The business key was enriched to be globally unique by adding `service_type`. The new key, `(vendorid, pickup_datetime, service_type)`, guarantees that a trip from a Green taxi and a Yellow taxi at the same time will have a unique `tripid`.
+#### Challenge 2: Ensuring Global Uniqueness in `fact_trips`
+* **Problem:** Combining Green and Yellow taxi trips required a surrogate key (`tripid`) that would not collide across services or vendors at matching timestamps.
+* **Solution:** Generated `tripid` using `dbt_utils.generate_surrogate_key(["vendorid", "pickup_datetime", "service_type"])` and configured `unique_key=["tripid"]` with `merge` semantics.
 
-#### Challenge 3: Environment-Aware Schema Management
-*   **Problem:** By default, dbt would create `gold` tables in the development environment (`dev.dbt_bistp_gold`), cluttering the dev space.
-*   **Solution:** A custom `generate_schema_name` macro was implemented. This macro intelligently forces all development models into a single dev schema (`dev.dbt_bistp`) while allowing production models to be built in their correct Medallion layers (`prod.silver`, `prod.gold`).
-
-**Snippet: `macros/generate_schema_name.sql`**
-```sql
-{% macro generate_schema_name(custom_schema_name, node) -%}
-
-    {%- set default_schema = target.schema -%}
-
-    {%- if target.database == 'dev' -%}
-        {# In dev, ALWAYS use the default schema, ignoring any custom schema #}
-        {{ default_schema }}
-    {%- else -%}
-        {# In prod, respect the custom schema config (e.g., 'gold') #}
-        {%- if custom_schema_name is none -%}
-            {{ default_schema }}
-        {%- else -%}
-            {{ custom_schema_name }}
-        {%- endif -%}
-    {%- endif -%}
-
-{%- endmacro %}
-```
+#### Challenge 3: Routing Models to `silver` vs. `gold` in Databricks
+* **Problem:** Default dbt schema naming can prefix custom schemas unexpectedly if `generate_schema_name` overrides custom schema names with the target schema.
+* **Solution:** Configured `macros/generate_schema_name.sql` to fall back to `target.schema` (`silver`) when `custom_schema_name` is `none`, and use `custom_schema_name | trim` (`gold`) when a custom schema is specified on models such as `dm_monthly_zone_revenue`.
 
 ---
 
-## dbt Lineage Graph (DAG)
+## dbt Project Structure & Execution Workflow
 
-The Directed Acyclic Graph (DAG) shows the flow of data and dependencies from the raw sources to the final data mart.
-
-> **Lineage Graph**
->![Lineage Graph](/assets/images/dbt-dag.png)
-
-> **Success production run - full refresh**
->![Lineage Graph](/assets/images/dbt-dag-prod.png)
-
----
-
-## dbt Project Structure
-
-The project follows a standard, scalable dbt project structure.
-
-```
+```text
 ├── dbt_project.yml
 ├── packages.yml
+├── package-lock.yml
 ├── macros
 │   ├── generate_schema_name.sql
 │   ├── get_payment_type_description.sql
@@ -128,72 +85,97 @@ The project follows a standard, scalable dbt project structure.
 └── seeds
     ├── seeds_properties.yml
     └── taxi_zone_lookup.csv
-```
 
----
+Execution & CI Workflow (Local dbt + Databricks)
+------------------------------------------------
+This repository currently runs locally via Rosetta dbt Studio / PowerShell against Databricks rather than dbt Cloud:
 
-## Production Deployment with dbt Cloud
+1. Install dbt packages & seed reference data:
+   $dbt = "$env:APPDATA\rosetta-dbt-studio\venv\Scripts\dbt.exe"
+   & $dbt deps
+   & $dbt seed --vars '{"is_test_run": false}'
 
-The project is fully automated using dbt Cloud jobs.
+2. Run a quick development test build (limit 100 default):
+   & $dbt build
 
-*   **Production Job:**
-    *   **Trigger:** Runs on a daily schedule.
-    *   **Command:** `dbt build --vars '{is_test_run: false}'`
-    *   **Action:** Performs a full refresh of the data warehouse, running all seeds, models, and tests to ensure data quality and freshness. It also generates the project documentation.
+3. Run a full build and test suite across workspace.silver and workspace.gold:
+   & $dbt build --vars '{"is_test_run": false}'
 
-*   **Continuous Integration (CI) Job:**
-    *   **Trigger:** Runs automatically on every pull request to the `main` branch.
-    *   **Command:** `dbt build --select state:modified+ --defer --state target/`
-    *   **Action:** Intelligently builds and tests only the modified models and their downstream dependencies, providing rapid feedback and preventing broken code from being merged into production.
+4. CI Status & Option:
+   Automated CI is not yet configured in .github/workflows/. Run dbt build / dbt test locally before pushing,
+   add a GitHub Actions workflow using dbt deps + dbt parse / dbt build with repository secrets,
+   or connect the repository to dbt Cloud for PR CI jobs.
 
----
+Production Deployment with local dbt
+------------------------------------
+This project can run end-to-end in production using dbt Core (dbt-databricks) without dbt Cloud:
 
-## Setup & Installation
+1. Databricks Jobs / Workflows (Native dbt Task):
+   - Link this Git repository inside a Databricks Workflow using the built-in dbt task type against your
+     SQL Warehouse or cluster.
+   - Schedule the workflow to run:
+       dbt deps
+       dbt seed --vars '{"is_test_run": false}'
+       dbt build --vars '{"is_test_run": false}'
+   - Supply connection parameters via Databricks secrets / environment variables
+     (${env:db-schema-Datbricks_taxi_demo} set to silver) so workspace.silver and workspace.gold materialize
+     cleanly in Unity Catalog.
 
-To replicate this project, follow these steps:
+2. GitHub Actions CI/CD (.github/workflows/):
+   - Pull Request CI Workflow: Trigger on pull requests to main to install dbt-databricks, authenticate via
+     GitHub Encrypted Secrets (DATABRICKS_HOST, DATABRICKS_HTTP_PATH, DATABRICKS_TOKEN), and run dbt deps,
+     dbt parse, and dbt build (or dbt test) before merging.
+   - Scheduled / Merge Production Workflow: Trigger on push to main or a cron schedule to execute
+     dbt build --vars '{"is_test_run": false}' and publish generated docs (dbt docs generate) as artifacts.
 
-1.  **Prerequisites:**
-    *   A GCP account (for GCS and IAM credentials).
-    *   A Databricks account (Community Edition is sufficient).
-    *   A dbt Cloud account (Developer plan is sufficient).
-    *   A GitHub account.
+3. Local / Scheduled CLI Execution (Rosetta dbt Studio / Task Scheduler):
+   - Execute the Rosetta dbt.exe virtual environment from PowerShell or Windows Task Scheduler using
+     environment-backed profiles.yml variables:
+       dbt build --vars '{"is_test_run": false}'
 
-2.  **Clone the Repository:**
-    ```bash
-    git clone https://github.com/bISTP/nyc-taxi-databricks-dbt
-    ```
+Production Deployment with dbt Cloud
+------------------------------------
+When connected to dbt Cloud, production runs and pull-request checks can be orchestrated natively against your
+Databricks SQL Warehouse:
 
-3.  **Cloud Setup:**
-    *   Create a GCS/S3 bucket and upload the raw NYC Taxi parquet files and the `taxi_zone_lookup.csv`.
-    *   In Databricks, create the `prod` and `dev` catalogs.
-    *   Run the initial SQL scripts to create the Bronze layer tables in `prod.bronze` and load the data using the `COPY INTO` command.
+1. Production Job:
+   - Trigger: Runs on a scheduled cadence (e.g., daily or after new TLC Parquet loads land in workspace.bronze).
+   - Command: dbt build --vars '{"is_test_run": false}'
+   - Action: Refreshes seeds, models, and data quality tests across workspace.silver and workspace.gold
+     (with generate_schema_name.sql routing gold models to gold) and generates project documentation.
 
-4.  **dbt Cloud Configuration:**
-    *   Create a new dbt Cloud project and connect it to your GitHub repository.
-    *   Configure the connection to your Databricks workspace.
-    *   Set up a "Development" environment pointing to your `dev` catalog.
-    *   Set up a "Production" environment pointing to your `prod` catalog and `silver` schema.
+2. Continuous Integration (CI) Job:
+   - Trigger: Runs automatically on every pull request targeting main.
+   - Command: dbt build --select state:modified+ --defer
+   - Action: Builds and tests only modified models and downstream dependencies in an isolated PR schema
+     while deferring unchanged upstream models to production state.
 
-5.  **Run dbt:**
-    ```bash
-    # Install dependencies
-    dbt deps
+Setup & Installation
+--------------------
+1. Prerequisites:
+   - A Databricks workspace with Unity Catalog (workspace catalog) and a SQL Warehouse or cluster.
+   - Local Python / Rosetta dbt Studio environment with dbt-databricks installed and connection credentials
+     configured via environment variables (never commit tokens or plaintext secrets).
+   - Git configured locally with your GitHub repository remote.
 
-    # Load seed data
-    dbt seed
+2. Clone or Link the Repository:
+   git clone [https://github.com/SayedHP/Data-Platform-for-NYC-Taxi-Analytics.git](https://github.com/SayedHP/Data-Platform-for-NYC-Taxi-Analytics.git)
+   cd Data-Platform-for-NYC-Taxi-Analytics
 
-    # Run and test all models
-    dbt build
-    ```
+3. Prepare Bronze Data in Databricks:
+   - Create workspace.bronze and load raw TLC trip data (yellow_tripdata_raw, green_tripdata_raw) via COPY INTO.
+   - Keep unrelated demo tables in other schemas separate from workspace.silver and workspace.gold.
 
----
+4. Build & Test with dbt:
+   - Set your default target schema to silver (via ${env:db-schema-Datbricks_taxi_demo}), run dbt deps,
+     dbt seed, and dbt build --vars '{"is_test_run": false}'.
 
-## Next Steps & Future Work
+Next Steps & Future Work
+-----------------------
+1. Data Quality Filtering:
+   Filter stray out-of-window pickup timestamps (2007-2024 and partial 2025-04 rows) in staging models if
+   analysis is strictly scoped to Q1 2025, and add a lookback buffer to fact_trips incremental merge runs.
 
-The data is now modeled, tested, and ready for consumption. The next logical steps are:
-
-1.  **Initial Exploration in Databricks:** Use Databricks Notebooks to perform initial data analysis, query the Gold layer tables, and generate preliminary visualizations to uncover trends.
-
-2.  **Business Intelligence with Power BI:** Connect Power BI directly to the Databricks SQL Warehouse. The `prod.gold.dm_monthly_zone_revenue` table is optimized for this purpose and can be used to build a comprehensive, interactive dashboard for business users to explore revenue trends, service type performance, and zone-based metrics.
-
----
+2. BI & Reporting:
+   Connect Power BI or Databricks SQL/Genie to workspace.gold.dm_monthly_zone_revenue and
+   workspace.silver.fact_trips for monthly revenue, borough, and service-type reporting.
