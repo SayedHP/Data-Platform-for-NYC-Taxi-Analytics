@@ -85,9 +85,10 @@ This project uses publicly available **NYC Taxi and Limousine Commission (TLC) T
 └── seeds
     ├── seeds_properties.yml
     └── taxi_zone_lookup.csv
+```
 
-Execution & CI Workflow (Local dbt + Databricks)
-------------------------------------------------
+## Execution & CI Workflow (Local dbt + Databricks)
+
 This repository currently runs locally via Rosetta dbt Studio / PowerShell against Databricks rather than dbt Cloud:
 
 1. Install dbt packages & seed reference data:
@@ -106,8 +107,8 @@ This repository currently runs locally via Rosetta dbt Studio / PowerShell again
    add a GitHub Actions workflow using dbt deps + dbt parse / dbt build with repository secrets,
    or connect the repository to dbt Cloud for PR CI jobs.
 
-Production Deployment with local dbt
-------------------------------------
+## Production Deployment with local dbt
+
 This project can run end-to-end in production using dbt Core (dbt-databricks) without dbt Cloud:
 
 1. Databricks Jobs / Workflows (Native dbt Task):
@@ -133,8 +134,8 @@ This project can run end-to-end in production using dbt Core (dbt-databricks) wi
      environment-backed profiles.yml variables:
        dbt build --vars '{"is_test_run": false}'
 
-Production Deployment with dbt Cloud
-------------------------------------
+## Production Deployment with dbt Cloud
+
 When connected to dbt Cloud, production runs and pull-request checks can be orchestrated natively against your
 Databricks SQL Warehouse:
 
@@ -150,8 +151,8 @@ Databricks SQL Warehouse:
    - Action: Builds and tests only modified models and downstream dependencies in an isolated PR schema
      while deferring unchanged upstream models to production state.
 
-Setup & Installation
---------------------
+## Setup & Installation
+
 1. Prerequisites:
    - A Databricks workspace with Unity Catalog (workspace catalog) and a SQL Warehouse or cluster.
    - Local Python / Rosetta dbt Studio environment with dbt-databricks installed and connection credentials
@@ -170,8 +171,8 @@ Setup & Installation
    - Set your default target schema to silver (via ${env:db-schema-Datbricks_taxi_demo}), run dbt deps,
      dbt seed, and dbt build --vars '{"is_test_run": false}'.
 
-Next Steps & Future Work
------------------------
+## Next Steps & Future Work
+
 1. Data Quality Filtering:
    Filter stray out-of-window pickup timestamps (2007-2024 and partial 2025-04 rows) in staging models if
    analysis is strictly scoped to Q1 2025, and add a lookback buffer to fact_trips incremental merge runs.
